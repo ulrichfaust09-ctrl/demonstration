@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water turbine build: 3D model</title>
+<style>
+:root {
+  --text: #191919;
+  --muted: #5e5e5e;
+  --card: #f0f0f0;
+  --border: rgba(0, 0, 0, 0.12);
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #ececec;
+    --muted: #b3b3b3;
+    --card: #2a2a2a;
+    --border: rgba(255, 255, 255, 0.14);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: transparent;
+}
+.wrap-page { max-width: 900px; margin: 0 auto; }
+h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+.hint { font-size: 14px; color: var(--muted); margin: 0 0 12px; }
+#wrap { width: 100%; height: 440px; position: relative; }
+.row { display: flex; align-items: center; gap: 12px; margin: 10px 0 0; }
+.row label { font-size: 14px; color: var(--muted); min-width: 52px; }
+.row input[type=range] { flex: 1; }
+.row span { font-size: 14px; font-weight: 500; min-width: 56px; text-align: right; }
+button {
+  margin-top: 12px;
+  padding: 6px 14px;
+  font-size: 14px;
+  color: var(--text);
+  background: transparent;
+  border: 0.5px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+button:hover { background: var(--card); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 16px; }
+.card { background: var(--card); border-radius: var(--radius); padding: 14px 16px; }
+.card p.k { font-size: 13px; color: var(--muted); margin: 0; }
+.card p.v { font-size: 24px; font-weight: 500; margin: 4px 0 0; }
+#status { font-size: 14px; color: var(--muted); margin: 12px 0 0; }
+.detail { border: 0.5px solid var(--border); border-radius: 12px; padding: 14px 18px; margin-top: 16px; }
+#dtitle { font-size: 16px; font-weight: 500; margin: 0 0 6px; }
+#dbody { font-size: 14px; color: var(--muted); line-height: 1.7; margin: 0; }
+</style>
+</head>
+<body>
+<div class="wrap-page">
+<h1>Water turbine build: 3D model</h1>
+<p class="hint">Drag to rotate the view. Tap any part for details.</p>
+<div id="wrap"></div>
+
+<div class="row">
+<label for="ang">Angle</label>
+<input type="range" id="ang" min="5" max="35" step="1" value="20" oninput="upd()">
+<span id="angv">20°</span>
+</div>
+<div class="row">
+<label for="flow">Flow</label>
+<input type="range" id="flow" min="0.5" max="3" step="0.1" value="1.5" oninput="upd()">
+<span id="flowv">1.5 L/s</span>
+</div>
+<button onclick="resetView()">Reset view</button>
+
+<div class="cards">
+<div class="card"><p class="k">Head</p><p class="v" id="headv">48 cm</p></div>
+<div class="card"><p class="k">Turbine output, est.</p><p class="v" id="ptv">0 W</p></div>
+<div class="card"><p class="k">Pump input, est.</p><p class="v" id="ppv">0 W</p></div>
+</div>
+<p id="status"></p>
+<div class="detail">
+<p id="dtitle">Details</p>
+<p id="dbody">Tap any part of the build to see what it does and why it matters for your trials.</p>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+var INFO = {
+  tank: ["Top tank", "Holds water above the turbine. An overflow spout keeps the surface level steady, so the head stays constant during a run."],
+  chute: ["Chute", "A rigid 90 cm board that pivots on a hinge at the tank outlet. Its length stays fixed, so its far end has to follow an arc."],
+  arc: ["Curved slot", "Two rails forming an arc centered on the hinge, with the chute length as its radius. The block rides between them without binding at any angle."],
+  block: ["Sliding block", "Bolted to the chute end, with the turbine hub mounted on it. Tightening the bolt locks the angle."],
+  water: ["Water flow", "The moving droplets show the flow. More flow means more power, but the head is set by the angle and tank height."],
+  turbine: ["Turbine", "Water strikes the blades and spins the hub. The hub sits at the chute end, so its height sets the head."],
+  generator: ["Generator", "A motor run in reverse, driven by the turbine shaft. Mount it on the dry side above the water, out of the spray."],
+  led: ["Load", "An LED or resistor that draws the power. Keep the same load for every trial so only your manipulated variable changes the result."],
+  catch: ["Catch tank", "Collects the water after the turbine. Keep its level low so it doesn't back up onto the blades."],
+  pump: ["Return pump", "Lifts water from the catch tank back to the top tank. Its power is a real energy cost, so measure it separately or replace it with a bucket refill."],
+  pipe: ["Return pipe", "Carries water back up to the top tank. Friction in the pipe adds to the pump's work, so keep it short and smooth."]
+};
+function $(id) { return document.getElementById(id); }
+function info(k) { $('dtitle').textContent = INFO[k][0]; $('dbody').textContent = INFO[k][1]; }
+
+var wrap = $('wrap');
+var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x000000, 0);
+var canvas = renderer.domElement;
+canvas.style.width = '100%';
+canvas.style.height = '100%';
+canvas.style.display = 'block';
+canvas.style.touchAction = 'none';
+wrap.appendChild(canvas);
+
+var scene = new THREE.Scene();
+var camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+var sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(6, 12, 10);
+scene.add(sun);
+
+var pickables = [];
+function mat(c, o) { return new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.55, metalness: 0.05 }, o || {})); }
+var M = {
+  gray: mat(0x878787), dark: mat(0x5E5E5E), blue: mat(0x378ADD), teal: mat(0x1D9E75),
+  ground: mat(0xD1D1D1),
+  glass: mat(0xB5D4F4, { transparent: true, opacity: 0.22, depthWrite: false }),
+  water: mat(0x378ADD, { transparent: true, opacity: 0.5, depthWrite: false }),
+  led: mat(0xFAC775, { emissive: 0xFAC775, emissiveIntensity: 0.5 })
+};
+function add(m, key) {
+  if (key) { m.userData.key = key; pickables.push(m); }
+  scene.add(m);
+  return m;
+}
+
+var ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), M.ground);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -10.2;
+scene.add(ground);
+
+add(new THREE.Mesh(new THREE.BoxGeometry(6.2, 2.35, 3), M.glass), 'tank').position.set(0, 1.175, 0);
+add(new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.72, 2.8), M.water), 'tank').position.set(0, 0.86, 0);
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 12), M.dark));
+
+function rail(z) {
+  var r = new THREE.Mesh(new THREE.TorusGeometry(9, 0.18, 8, 90, 35 * Math.PI / 180), M.dark);
+  r.rotation.z = -40 * Math.PI / 180;
+  r.position.z = z;
+  add(r, 'arc');
+}
+rail(0.9);
+rail(-0.9);
+
+var chute = add(new THREE.Mesh(new THREE.BoxGeometry(9, 0.3, 1.2), M.gray), 'chute');
+var block = add(new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.7, 1.44), M.blue), 'block');
+
+var wheel = new THREE.Group();
+scene.add(wheel);
+var hub = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1.4, 16), M.teal);
+hub.rotation.x = Math.PI / 2;
+hub.userData.key = 'turbine';
+pickables.push(hub);
+wheel.add(hub);
+for (var k = 0; k < 6; k++) {
+  var a = k * Math.PI / 3;
+  var b = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.6, 1.0), M.teal);
+  b.position.set(Math.cos(a) * 1.1, Math.sin(a) * 1.1, 0);
+  b.rotation.z = a - Math.PI / 2;
+  b.userData.key = 'turbine';
+  pickables.push(b);
+  wheel.add(b);
+}
+
+var shaft = add(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.7, 8), M.dark), 'generator');
+shaft.rotation.x = Math.PI / 2;
+var gen = add(new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.8, 2.0), M.teal), 'generator');
+var led = add(new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), M.led), 'led');
+var wire = add(new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.12, 0.12), M.dark), 'led');
+
+add(new THREE.Mesh(new THREE.BoxGeometry(4.7, 1.6, 3), M.glass), 'catch').position.set(8.45, -9.4, 0);
+add(new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.8, 2.8), M.water), 'catch').position.set(8.45, -9.8, 0);
+
+var pipeCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(6.1, -9.4, 0),
+  new THREE.Vector3(-3.9, -9.4, 0),
+  new THREE.Vector3(-3.9, 0.94, 0),
+  new THREE.Vector3(-3.1, 0.94, 0)
+], false, 'centripetal');
+add(new THREE.Mesh(new THREE.TubeGeometry(pipeCurve, 160, 0.16, 8, false), M.dark), 'pipe');
+add(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.3, 18), M.teal), 'pump').position.set(-3.9, -4.2, 0);
+
+var routeA = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(9, 0, 0), new THREE.Vector3(8.45, -8.6, 0)];
+var lenA = [], totA = 0;
+var pg = new THREE.SphereGeometry(0.13, 8, 6);
+var pA = [], pB = [];
+for (var i = 0; i < 24; i++) {
+  pA.push({ m: add(new THREE.Mesh(pg, mat(0x378ADD)), 'water'), ph: i / 24 });
+}
+for (var j = 0; j < 16; j++) {
+  var pm = new THREE.Mesh(pg, mat(0x378ADD));
+  scene.add(pm);
+  pB.push({ m: pm, ph: j / 16 });
+}
+
+var E = new THREE.Vector3();
+var Q = 1.5;
+
+function polyAt(pts, lens, tot, s) {
+  var d = ((s % tot) + tot) % tot;
+  for (var n = 0; n < lens.length; n++) {
+    if (d <= lens[n]) return pts[n].clone().lerp(pts[n + 1], lens[n] ? d / lens[n] : 0);
+    d -= lens[n];
+  }
+  return pts[pts.length - 1].clone();
+}
+
+function upd() {
+  var deg = +$('ang').value, th = deg * Math.PI / 180;
+  Q = +$('flow').value;
+  E.set(9 * Math.cos(th), -9 * Math.sin(th), 0);
+  chute.position.set(4.5 * Math.cos(th), -4.5 * Math.sin(th), 0);
+  chute.rotation.z = -th;
+  block.position.copy(E);
+  block.rotation.z = -th;
+  wheel.position.copy(E);
+  shaft.position.set(E.x, E.y, 1.55);
+  gen.position.set(E.x, E.y, 3.4);
+  led.position.set(E.x + 3.2, E.y, 3.4);
+  wire.position.set(E.x + 1.83, E.y, 3.4);
+  routeA[1] = E.clone();
+  routeA[2] = new THREE.Vector3(E.x, -8.6, 0);
+  lenA = [];
+  totA = 0;
+  for (var n = 0; n < routeA.length - 1; n++) {
+    var d = routeA[n].distanceTo(routeA[n + 1]);
+    lenA.push(d);
+    totA += d;
+  }
+  var H = (1.72 - E.y) * 10;
+  var Pt = 3.92 * Q * (H / 100);
+  var Pp = 19.6 * Q * 1.03;
+  $('headv').textContent = Math.round(H) + ' cm';
+  $('ptv').textContent = Pt.toFixed(1) + ' W';
+  $('ppv').textContent = Math.round(Pp) + ' W';
+  $('angv').textContent = deg + '°';
+  $('flowv').textContent = Q.toFixed(1) + ' L/s';
+  $('status').textContent = 'The pump needs about ' + Math.round(Pp / Pt) + ' times the power the turbine makes. A bucket refill removes that cost from your data.';
+}
+
+var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+var last = 0;
+function frame(ms) {
+  var t = ms / 1000;
+  var dt = Math.min(t - last, 0.05);
+  last = t;
+  var k = reduce ? 0 : 1;
+  wheel.rotation.z -= dt * Q * 2.5 * k;
+  led.material.emissiveIntensity = 0.3 + 0.3 * (0.5 + 0.5 * Math.sin(t * 3));
+  pA.forEach(function (p) {
+    var s = p.ph * totA + t * Q * 2.5 * k;
+    p.m.position.copy(polyAt(routeA, lenA, totA, s));
+  });
+  pB.forEach(function (p) {
+    var u = (p.ph + t * 0.05 * Q * k) % 1;
+    p.m.position.copy(pipeCurve.getPoint(u));
+  });
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+var yaw = -0.5, pitch = 0.22, radius = 27;
+var tgt = new THREE.Vector3(2.5, -4.2, 0);
+function placeCam() {
+  camera.position.set(
+    tgt.x + radius * Math.cos(pitch) * Math.sin(yaw),
+    tgt.y + radius * Math.sin(pitch),
+    tgt.z + radius * Math.cos(pitch) * Math.cos(yaw)
+  );
+  camera.lookAt(tgt);
+}
+function resetView() { yaw = -0.5; pitch = 0.22; placeCam(); }
+
+function size() {
+  var w = wrap.clientWidth, h = wrap.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', size);
+size();
+placeCam();
+
+var dragging = false, lx = 0, ly = 0, dx0 = 0, dy0 = 0;
+canvas.addEventListener('pointerdown', function (e) {
+  dragging = true;
+  lx = dx0 = e.clientX;
+  ly = dy0 = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', function (e) {
+  if (!dragging) return;
+  yaw -= (e.clientX - lx) * 0.006;
+  pitch = Math.max(-0.1, Math.min(1.2, pitch + (e.clientY - ly) * 0.004));
+  lx = e.clientX;
+  ly = e.clientY;
+  placeCam();
+});
+canvas.addEventListener('pointerup', function (e) {
+  dragging = false;
+  if (Math.hypot(e.clientX - dx0, e.clientY - dy0) < 5) pick(e);
+});
+function pick(e) {
+  var r = canvas.getBoundingClientRect();
+  var m = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  var rc = new THREE.Raycaster();
+  rc.setFromCamera(m, camera);
+  var hits = rc.intersectObjects(pickables, false);
+  if (hits.length) info(hits[0].object.userData.key);
+}
+
+upd();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
